@@ -1,0 +1,37 @@
+{
+  "name": "Master Zero",
+  "identifier": "de.masterzero.source",
+  "subtitle": "Private Sammelapp",
+  "website": "https://github.com/antonstreuner-create/masterzero-releases",
+  "apps": [
+    {
+      "name": "Master Zero",
+      "bundleIdentifier": "de.masterzero",
+      "developerName": "Anton",
+      "subtitle": "Sammelapp mit Modulen",
+      "localizedDescription": "Master Zero bündelt eigene Module wie HighPerformanceFit in einer App.",
+      "iconURL": "https://raw.githubusercontent.com/antonstreuner-create/masterzero-releases/main/icon.png",
+      "tintColor": "111111",
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "2",
+          "date": "2026-12-19T10:21:05Z",
+          "localizedDescription": "Version 0.1.0",
+          "downloadURL": "https://github.com/antonstreuner-create/masterzero-releases/releases/download/v0.1.0/MasterZero.ipa",
+          "size": 88952,
+          "minOSVersion": "18.0"
+        }
+      ],
+      "version": "0.1.0",
+      "versionDate": "2026-12-19T10:21:05Z",
+      "downloadURL": "https://github.com/antonstreuner-create/masterzero-releases/releases/download/v0.1.0/MasterZero.ipa",
+      "size": 88952
+    }
+  ],
+  "news": []
+}
