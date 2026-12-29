@@ -85,8 +85,9 @@ jobs:
   bauen:
     needs: planen
     if: needs.planen.outputs.art == 'check' || needs.planen.outputs.art == 'release'
-    runs-on: macos-15
-    timeout-minutes: 30
+    # Intel: arm64-Macs sind oft nicht zu bekommen. Gleiche Xcode-Versionen.
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     permissions:
       contents: write
     concurrency:
