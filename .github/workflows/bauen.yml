@@ -121,6 +121,15 @@ jobs:
             git -C "$Q" checkout -q FETCH_HEAD
           } > "$RUNNER_TEMP/holen.log" 2>&1 || { echo "::error::Code holen fehlgeschlagen (Token prüfen; bei check: Merge-Konflikt?)."; exit 1; }
 
+      - name: Logik-Tests
+        if: env.ART == 'check'
+        run: |
+          cd "$RUNNER_TEMP/quelle"
+          [ -f scripts/test-logik.sh ] || exit 0
+          env -u GITHUB_STEP_SUMMARY -u GITHUB_ENV -u GITHUB_OUTPUT \
+            bash scripts/test-logik.sh > "$RUNNER_TEMP/test.log" 2>&1 \
+            || { echo "::error::Logik-Tests fehlgeschlagen. Details stehen im privaten Repo."; exit 1; }
+
       - name: XcodeGen
         run: |
           brew install xcodegen
@@ -200,13 +209,18 @@ jobs:
           [ "$ERGEBNIS" = cancelled ] && exit 0
           STATE=$([ "$ERGEBNIS" = success ] && echo success || echo failure)
           gh api "repos/$QUELLE/statuses/$SHA" -f state="$STATE" -f context="${NAME:-Build-Check}" -f target_url="$LAUF" >/dev/null
-          if [ "$STATE" = failure ] && [ -n "$PR" ] && [ -f "$RUNNER_TEMP/build.log" ]; then
+          if [ "$STATE" = failure ] && [ -n "$PR" ]; then
+            touch "$RUNNER_TEMP/build.log" "$RUNNER_TEMP/test.log"
             {
               echo "Build-Check fehlgeschlagen ($LAUF)."
               echo
               echo '```'
               grep -E "error:" "$RUNNER_TEMP/build.log" | sed "s#$RUNNER_TEMP/quelle/##g" | sort -u | head -n 40
               grep -A20 -E "Stack dump|Segmentation fault|While (evaluating|running|emitting|silgen)" "$RUNNER_TEMP/build.log" | cut -c1-300 | head -n 40
+              if [ ! -s "$RUNNER_TEMP/build.log" ]; then
+                echo "Logik-Tests:"
+                sed "s#$RUNNER_TEMP/quelle/##g" "$RUNNER_TEMP/test.log" | tail -n 60 | cut -c1-300
+              fi
               echo '```'
               echo "_Automatisch vom Bau-Workflow._"
             } > "$RUNNER_TEMP/kommentar.md"
