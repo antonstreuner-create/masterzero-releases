@@ -133,9 +133,12 @@ jobs:
 
       - name: XcodeGen
         run: |
-          brew install xcodegen
+          # Fertiges Programm statt brew: auf Intel baut brew XcodeGen minutenlang selbst
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q -o xcodegen.zip
           cd "$RUNNER_TEMP/quelle"
-          xcodegen > "$RUNNER_TEMP/build.log" 2>&1 || { echo "::error::xcodegen fehlgeschlagen."; exit 1; }
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" > "$RUNNER_TEMP/build.log" 2>&1 || { echo "::error::xcodegen fehlgeschlagen."; exit 1; }
 
       - name: Version bestimmen
         if: env.ART == 'release'
@@ -209,7 +212,9 @@ jobs:
         run: |
           [ "$ERGEBNIS" = cancelled ] && exit 0
           STATE=$([ "$ERGEBNIS" = success ] && echo success || echo failure)
-          gh api "repos/$QUELLE/statuses/$SHA" -f state="$STATE" -f context="${NAME:-Build-Check}" -f target_url="$LAUF" >/dev/null
+          # api.github.com ist vom Mac aus gelegentlich nicht erreichbar
+          melden() { for i in 1 2 3 4 5; do gh api "$@" >/dev/null && return 0; sleep $((i * 10)); done; return 1; }
+          melden "repos/$QUELLE/statuses/$SHA" -f state="$STATE" -f context="${NAME:-Build-Check}" -f target_url="$LAUF" >/dev/null
           if [ "$STATE" = failure ] && [ -n "$PR" ]; then
             touch "$RUNNER_TEMP/build.log" "$RUNNER_TEMP/test.log"
             {
@@ -225,5 +230,5 @@ jobs:
               echo '```'
               echo "_Automatisch vom Bau-Workflow._"
             } > "$RUNNER_TEMP/kommentar.md"
-            gh api "repos/$QUELLE/issues/$PR/comments" -F body=@"$RUNNER_TEMP/kommentar.md" >/dev/null
+            melden "repos/$QUELLE/issues/$PR/comments" -F body=@"$RUNNER_TEMP/kommentar.md"
           fi
