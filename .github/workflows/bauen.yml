@@ -1,0 +1,214 @@
+# Baut die App aus dem privaten Quell-Repo.
+# Die Logs dieses Repos sind öffentlich: keine Ausgabe aus dem Quell-Repo ins Log schreiben.
+name: Bauen
+
+on:
+  workflow_dispatch:
+    inputs:
+      art:
+        description: "check oder release"
+        type: choice
+        options: [check, release]
+        default: check
+      pr:
+        description: "PR-Nummer (nur bei check)"
+        required: false
+      version:
+        description: "Version ohne v (nur bei release). Leer: automatisch."
+        required: false
+  schedule:
+    - cron: "7,37 * * * *"
+
+permissions:
+  contents: read
+
+env:
+  QUELLE: antonstreuner-create/masterzero
+
+jobs:
+  planen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      art: ${{ steps.p.outputs.art }}
+      pr: ${{ steps.p.outputs.pr }}
+      sha: ${{ steps.p.outputs.sha }}
+    steps:
+      - id: p
+        env:
+          GH_TOKEN: ${{ secrets.QUELLE_TOKEN }}
+          GH_HIER: ${{ github.token }}
+          ART: ${{ inputs.art }}
+          PR: ${{ inputs.pr }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            if [ "$EVENT" = schedule ]; then echo "art=nichts" >> "$GITHUB_OUTPUT"; exit 0; fi
+            echo "::error::Secret QUELLE_TOKEN fehlt."; exit 1
+          fi
+          q() { gh api "repos/$QUELLE/$1" "${@:2}" 2>/dev/null; }
+          # Zählt Dateien außerhalb von docs/ und *.md
+          code() { grep -v -E '^docs/|\.md$' | grep -c . || true; }
+          status() { q "commits/$1/statuses" --jq "[.[]|select(.context==\"$2\")]|.[0].state // empty"; }
+          aus() { { echo "art=$1"; echo "pr=$2"; echo "sha=$3"; } >> "$GITHUB_OUTPUT"; }
+
+          if [ "$EVENT" = workflow_dispatch ]; then
+            if [ "$ART" = release ]; then
+              aus release "" "$(q commits/main --jq .sha)"
+            else
+              [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::PR-Nummer fehlt."; exit 1; }
+              aus check "$PR" "$(q "pulls/$PR" --jq .head.sha)"
+            fi
+            exit 0
+          fi
+
+          # Zeitplan: zuerst offene PRs ohne Ergebnis
+          SEIT=$(date -u -d '2 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          for Z in $(q "pulls?state=open&per_page=30" --jq ".[]|select(.draft|not)|select(.updated_at>\"$SEIT\")|\"\(.number):\(.head.sha)\""); do
+            N=${Z%:*}; S=${Z#*:}
+            [ -z "$(status "$S" Build-Check)" ] || continue
+            [ "$(q "pulls/$N/files?per_page=100" --jq '.[].filename' | code)" -gt 0 ] || continue
+            aus check "$N" "$S"; exit 0
+          done
+
+          # Zeitplan: Release nachholen, wenn main seit dem letzten Release neuen Code hat
+          HEAD=$(q commits/main --jq .sha)
+          LETZTE=$(GH_TOKEN="$GH_HIER" gh api "repos/$GITHUB_REPOSITORY/releases?per_page=1" --jq '.[0].published_at // empty')
+          if [ -n "$LETZTE" ] && [ -z "$(status "$HEAD" Release)" ]; then
+            for S in $(q "commits?sha=main&since=$LETZTE&per_page=50" --jq '.[].sha'); do
+              if [ "$(q "commits/$S" --jq '.files[].filename' | code)" -gt 0 ]; then aus release "" "$HEAD"; exit 0; fi
+            done
+          fi
+          aus nichts "" ""
+
+  bauen:
+    needs: planen
+    if: needs.planen.outputs.art == 'check' || needs.planen.outputs.art == 'release'
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    concurrency:
+      group: ${{ needs.planen.outputs.art }}-${{ needs.planen.outputs.pr }}
+      cancel-in-progress: ${{ needs.planen.outputs.art == 'check' }}
+    env:
+      ART: ${{ needs.planen.outputs.art }}
+      PR: ${{ needs.planen.outputs.pr }}
+      SHA: ${{ needs.planen.outputs.sha }}
+      LAUF: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Status "läuft" melden
+        env:
+          GH_TOKEN: ${{ secrets.QUELLE_TOKEN }}
+        run: |
+          NAME=$([ "$ART" = check ] && echo Build-Check || echo Release)
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+          gh api "repos/$QUELLE/statuses/$SHA" -f state=pending -f context="$NAME" -f target_url="$LAUF" >/dev/null
+
+      - name: Code holen
+        env:
+          TOKEN: ${{ secrets.QUELLE_TOKEN }}
+        run: |
+          B64=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$B64"
+          REF=$([ "$ART" = check ] && echo "refs/pull/$PR/merge" || echo "$SHA")
+          Q="$RUNNER_TEMP/quelle"
+          {
+            git init -q "$Q" &&
+            git -C "$Q" -c "http.extraheader=AUTHORIZATION: basic $B64" \
+              fetch -q --depth 1 "https://github.com/$QUELLE" "$REF" &&
+            git -C "$Q" checkout -q FETCH_HEAD
+          } > "$RUNNER_TEMP/holen.log" 2>&1 || { echo "::error::Code holen fehlgeschlagen (Token prüfen; bei check: Merge-Konflikt?)."; exit 1; }
+
+      - name: XcodeGen
+        run: |
+          brew install xcodegen
+          cd "$RUNNER_TEMP/quelle"
+          xcodegen > "$RUNNER_TEMP/build.log" 2>&1 || { echo "::error::xcodegen fehlgeschlagen."; exit 1; }
+
+      - name: Version bestimmen
+        if: env.ART == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          cd "$RUNNER_TEMP/quelle"
+          if [ -n "$INPUT_VERSION" ]; then
+            V="$INPUT_VERSION"
+          else
+            LAST=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty')
+            PROJEKT=$(grep -m1 'MARKETING_VERSION' project.yml | sed -E 's/.*"([0-9.]+)".*/\1/')
+            V=$(bash scripts/naechste_version.sh "$PROJEKT" "$LAST" 2>/dev/null)
+          fi
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Version ungültig."; exit 1; }
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "BUILD=$(( ${{ github.run_number }} + 100 ))" >> "$GITHUB_ENV"
+
+      - name: Bauen (unsigniert)
+        run: |
+          cd "$RUNNER_TEMP/quelle"
+          if [ "$ART" = release ]; then
+            KONF=Release; EXTRA=(MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD")
+          else
+            KONF=Debug; EXTRA=()
+          fi
+          xcodebuild -project MasterZero.xcodeproj -scheme MasterZero \
+            -configuration "$KONF" -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/build" ${EXTRA[@]+"${EXTRA[@]}"} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > "$RUNNER_TEMP/build.log" 2>&1 || { echo "::error::Build fehlgeschlagen. Details stehen im privaten Repo."; exit 1; }
+
+      - name: IPA veröffentlichen
+        if: env.ART == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/build/Build/Products/Release-iphoneos/MasterZero.app"
+          PB=/usr/libexec/PlistBuddy
+          test "$($PB -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")" = "$VERSION"
+          test "$($PB -c 'Print :CFBundleVersion' "$APP/Info.plist")" = "$BUILD"
+          cd "$RUNNER_TEMP"
+          mkdir -p Payload && cp -R "$APP" Payload/
+          IPA="MasterZero_$VERSION.ipa"
+          zip -qry "$IPA" Payload
+          gh release create "v$VERSION" "$IPA" --repo "$GITHUB_REPOSITORY" \
+            --title "Master Zero $VERSION" --notes "Build $BUILD"
+          git clone -q "https://github.com/$GITHUB_REPOSITORY" hier
+          cp -n quelle/sidestore/icon.png hier/icon.png || true
+          python3 quelle/scripts/update_source.py \
+            --source hier/source.json --template quelle/sidestore/source.template.json \
+            --version "$VERSION" --build "$BUILD" --ipa "$IPA" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$IPA" \
+            > update.log 2>&1
+          cd hier
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source.json icon.png
+          git commit -q -m "Master Zero $VERSION (Build $BUILD)"
+          B64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$B64"
+          git -c "http.extraheader=AUTHORIZATION: basic $B64" push -q
+
+      - name: Ergebnis melden
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.QUELLE_TOKEN }}
+          ERGEBNIS: ${{ job.status }}
+        run: |
+          [ "$ERGEBNIS" = cancelled ] && exit 0
+          STATE=$([ "$ERGEBNIS" = success ] && echo success || echo failure)
+          gh api "repos/$QUELLE/statuses/$SHA" -f state="$STATE" -f context="${NAME:-Build-Check}" -f target_url="$LAUF" >/dev/null
+          if [ "$STATE" = failure ] && [ -n "$PR" ] && [ -f "$RUNNER_TEMP/build.log" ]; then
+            {
+              echo "Build-Check fehlgeschlagen ($LAUF)."
+              echo
+              echo '```'
+              grep -E "error:" "$RUNNER_TEMP/build.log" | sed "s#$RUNNER_TEMP/quelle/##g" | sort -u | head -n 40
+              grep -A20 -E "Stack dump|Segmentation fault|While (evaluating|running|emitting|silgen)" "$RUNNER_TEMP/build.log" | cut -c1-300 | head -n 40
+              echo '```'
+              echo "_Automatisch vom Bau-Workflow._"
+            } > "$RUNNER_TEMP/kommentar.md"
+            gh api "repos/$QUELLE/issues/$PR/comments" -F body=@"$RUNNER_TEMP/kommentar.md" >/dev/null
+          fi
