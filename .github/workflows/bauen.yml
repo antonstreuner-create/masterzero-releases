@@ -164,7 +164,7 @@ jobs:
           if [ "$ART" = release ]; then
             KONF=Release; EXTRA=(MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD")
           else
-            KONF=Debug; EXTRA=()
+            KONF=Release; EXTRA=()
           fi
           xcodebuild -project MasterZero.xcodeproj -scheme MasterZero \
             -configuration "$KONF" -sdk iphoneos -destination 'generic/platform=iOS' \
