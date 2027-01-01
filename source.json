@@ -18,6 +18,15 @@
       },
       "versions": [
         {
+          "version": "0.77.0",
+          "buildVersion": "261",
+          "date": "2027-01-01T14:48:34Z",
+          "localizedDescription": "Version 0.77.0",
+          "downloadURL": "https://github.com/antonstreuner-create/masterzero-releases/releases/download/v0.77.0/MasterZero_0.77.0.ipa",
+          "size": 25791225,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.76.0",
           "buildVersion": "258",
           "date": "2027-01-01T13:27:35Z",
@@ -97,21 +106,12 @@
           "downloadURL": "https://github.com/antonstreuner-create/masterzero-releases/releases/download/v0.70.0/MasterZero_0.70.0.ipa",
           "size": 17291201,
           "minOSVersion": "18.0"
-        },
-        {
-          "version": "0.69.1",
-          "buildVersion": "221",
-          "date": "2026-12-30T13:12:45Z",
-          "localizedDescription": "Version 0.69.1",
-          "downloadURL": "https://github.com/antonstreuner-create/masterzero-releases/releases/download/v0.69.1/MasterZero_0.69.1.ipa",
-          "size": 17206399,
-          "minOSVersion": "18.0"
         }
       ],
-      "version": "0.76.0",
-      "versionDate": "2027-01-01T13:27:35Z",
-      "downloadURL": "https://github.com/antonstreuner-create/masterzero-releases/releases/download/v0.76.0/MasterZero_0.76.0.ipa",
-      "size": 25751786
+      "version": "0.77.0",
+      "versionDate": "2027-01-01T14:48:34Z",
+      "downloadURL": "https://github.com/antonstreuner-create/masterzero-releases/releases/download/v0.77.0/MasterZero_0.77.0.ipa",
+      "size": 25791225
     }
   ],
   "news": []
